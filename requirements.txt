@@ -1,0 +1,6 @@
+# Packages for running things on your own computer (not inside Docker).
+# Install with: pip install -r requirements.txt
+
+# Data generator
+minio>=7.2
+python-dotenv>=1.0
