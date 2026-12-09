@@ -1,0 +1,23 @@
+# Secrets
+.env
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Generated files
+logs/
+data_generator/output/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# The database and MinIO data live in Docker named volumes, not in this folder,
+# so there is nothing to ignore for them here.
