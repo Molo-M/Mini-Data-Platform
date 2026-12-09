@@ -4,3 +4,8 @@
 # Data generator
 minio>=7.2
 python-dotenv>=1.0
+
+# Transform tests and exploration notebook
+pandas>=2.2
+pytest>=8.0
+ipykernel
