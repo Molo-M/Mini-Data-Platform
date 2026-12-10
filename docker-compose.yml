@@ -61,6 +61,14 @@ services:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      # Connections the DAG uses, defined here instead of in the Airflow UI.
+      # Airflow turns AIRFLOW_CONN_<NAME> into a connection with the id "<name>".
+      AIRFLOW_CONN_MINIO_S3: >-
+        {"conn_type": "aws", "login": "${MINIO_ROOT_USER}", "password": "${MINIO_ROOT_PASSWORD}",
+        "extra": {"endpoint_url": "http://minio:9000", "region_name": "us-east-1"}}
+      AIRFLOW_CONN_WAREHOUSE: >-
+        {"conn_type": "postgres", "host": "postgres", "port": 5432, "schema": "warehouse",
+        "login": "${POSTGRES_USER}", "password": "${POSTGRES_PASSWORD}"}
     ports:
       - "8080:8080"
     volumes:
