@@ -1,0 +1,130 @@
+# Mini Data Platform: PostgreSQL, MinIO, Airflow and Metabase on one network.
+#
+# Start:  docker compose up -d --build
+# Stop:   docker compose stop        (keeps everything)
+# Reset:  docker compose down -v     (also DELETES the data volumes)
+#
+# Settings such as passwords come from the .env file (copy .env.example).
+# ${NAME:?message} makes Compose stop with that message if NAME is not set.
+
+services:
+
+  # Relational storage: Airflow's metadata, Metabase's settings and the
+  # cleaned sales data, each in its own database (see config/postgres/init.sql).
+  postgres:
+    build: ./config/postgres
+    image: mini-data-platform/postgres
+    container_name: postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5433:5432"   # 5433 on the host, so it can't clash with a local PostgreSQL on 5432
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data-platform
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # S3-compatible object storage: the inbox for raw CSV files.
+  minio:
+    build: ./config/minio
+    image: mini-data-platform/minio
+    container_name: minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "9000:9000"   # S3 API (used by the data generator and Airflow)
+      - "9001:9001"   # web console
+    volumes:
+      - minio_data:/data
+    networks:
+      - data-platform
+    restart: unless-stopped
+
+  # Workflow orchestration. Standalone mode runs the scheduler, API server,
+  # DAG processor and triggerer in one container, with Postgres as its database.
+  airflow:
+    build: ./config/airflow
+    image: mini-data-platform/airflow
+    container_name: airflow
+    command: standalone
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      # Connections the DAG uses, defined here instead of in the Airflow UI.
+      # Airflow turns AIRFLOW_CONN_<NAME> into a connection with the id "<name>".
+      AIRFLOW_CONN_MINIO_S3: >-
+        {"conn_type": "aws", "login": "${MINIO_ROOT_USER}", "password": "${MINIO_ROOT_PASSWORD}",
+        "extra": {"endpoint_url": "http://minio:9000", "region_name": "us-east-1"}}
+      AIRFLOW_CONN_WAREHOUSE: >-
+        {"conn_type": "postgres", "host": "postgres", "port": 5432, "schema": "warehouse",
+        "login": "${POSTGRES_USER}", "password": "${POSTGRES_PASSWORD}"}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - airflow_logs:/opt/airflow/logs
+    networks:
+      - data-platform
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    restart: unless-stopped
+
+  # Dashboards. Metabase keeps its own settings (users, questions, dashboards)
+  # in the "metabase" database, so they survive a container restart.
+  metabase:
+    build: ./config/metabase
+    image: mini-data-platform/metabase
+    container_name: metabase
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: 5432
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: ${POSTGRES_USER}
+      MB_DB_PASS: ${POSTGRES_PASSWORD}
+    ports:
+      - "3000:3000"
+    networks:
+      - data-platform
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+
+# Named volumes keep data when containers are removed and recreated.
+volumes:
+  postgres_data:
+  minio_data:
+  airflow_logs:
+
+# One user-defined bridge network: containers reach each other by service
+# name (e.g. Airflow connects to "postgres:5432" and "minio:9000").
+networks:
+  data-platform:
+    driver: bridge

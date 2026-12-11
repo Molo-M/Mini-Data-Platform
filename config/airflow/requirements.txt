@@ -1,0 +1,5 @@
+# Packages the DAG needs inside the Airflow container.
+# S3Hook (talks to MinIO, which uses the same API as Amazon S3)
+apache-airflow-providers-amazon
+# PostgresHook (loads data into the warehouse)
+apache-airflow-providers-postgres

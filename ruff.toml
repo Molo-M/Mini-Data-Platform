@@ -1,0 +1,6 @@
+# Settings for the ruff linter (run: ruff check .)
+line-length = 100
+
+[lint.isort]
+# Our own modules, so ruff sorts them after third-party imports like pandas
+known-first-party = ["transform", "generate_sales"]

@@ -1,0 +1,89 @@
+# CI/CD for the Mini Data Platform.
+#
+# Runs on every push and pull request to main (and by hand from the Actions tab):
+#   lint   - Python (ruff), Dockerfiles (hadolint) and docker-compose.yml
+#   test   - unit tests for the cleaning rules (pytest)
+#   build  - builds the Docker image of each of the four services
+#
+# Step 7 adds the deployment to the test environment and the data flow tests.
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:   # adds a "Run workflow" button in the Actions tab
+
+# The workflow only needs to read the code (least privilege).
+permissions:
+  contents: read
+
+jobs:
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"   # the same Python as the Airflow image
+
+      - name: Lint Python code
+        run: |
+          pip install ruff==0.16.9
+          ruff check .
+
+      - name: Lint Dockerfiles
+        # hadolint runs from its own Docker image; each Dockerfile is passed in
+        run: |
+          for dockerfile in config/*/Dockerfile; do
+            echo "Checking $dockerfile"
+            docker run --rm -i hadolint/hadolint < "$dockerfile"
+          done
+
+      - name: Check docker-compose.yml
+        # Compose needs the variables from .env, so use the example values
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the tests
+        run: pytest -v
+
+  build:
+    name: Build ${{ matrix.service }} image
+    needs: [lint, test]        # only build if the code passed lint and tests
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:                  # one build job per service, running side by side
+        service: [postgres, minio, airflow, metabase]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        run: |
+          docker build \
+            --tag "mini-data-platform/${{ matrix.service }}:${{ github.sha }}" \
+            "config/${{ matrix.service }}"
