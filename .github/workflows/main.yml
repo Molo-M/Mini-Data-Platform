@@ -3,9 +3,14 @@
 # Runs on every push and pull request to main (and by hand from the Actions tab):
 #   lint   - Python (ruff), Dockerfiles (hadolint) and docker-compose.yml
 #   test   - unit tests for the cleaning rules (pytest)
-#   build  - builds the Docker image of each of the four services
+#   build  - builds the Docker image of each of the four services; on main it
+#            also publishes them to GitHub's container registry (ghcr.io)
+#   deploy-test - on main only: starts the platform from the published images on the
+#            runner (the "test" environment) and checks that data flows through it:
+#            MinIO -> Airflow -> PostgreSQL -> Metabase
 #
-# Step 7 adds the deployment to the test environment and the data flow tests.
+# Pull requests run lint, test and build only, so nothing is published or deployed
+# until a change is merged into main.
 
 name: CI/CD
 
@@ -75,6 +80,9 @@ jobs:
     name: Build ${{ matrix.service }} image
     needs: [lint, test]        # only build if the code passed lint and tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write          # needed to publish images to ghcr.io
     strategy:
       matrix:                  # one build job per service, running side by side
         service: [postgres, minio, airflow, metabase]
@@ -82,8 +90,75 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v7
 
+      - name: Set the image name
+        # Registry names must be lower case, so ${VAR,,} lower-cases the owner's name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mini-data-platform-${{ matrix.service }}" >> "$GITHUB_ENV"
+
       - name: Build the image
+        # Tagged with the commit id (exactly this version) and "latest"
         run: |
           docker build \
-            --tag "mini-data-platform/${{ matrix.service }}:${{ github.sha }}" \
+            --tag "$IMAGE:${{ github.sha }}" \
+            --tag "$IMAGE:latest" \
             "config/${{ matrix.service }}"
+
+      - name: Log in to GitHub's container registry
+        if: github.ref == 'refs/heads/main'   # not on pull requests
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Publish the image
+        if: github.ref == 'refs/heads/main'
+        run: docker push --all-tags "$IMAGE"
+
+  deploy-test:
+    name: Deploy to test environment and check the data flow
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test          # shows up under "Deployments" on the repo page
+    permissions:
+      contents: read
+      packages: read           # pull the images published by the build job
+    env:
+      IMAGE_TAG: ${{ github.sha }}   # deploy exactly the images built from this commit
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Point Docker Compose at the published images
+        run: echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mini-data-platform" >> "$GITHUB_ENV"
+
+      - name: Log in to GitHub's container registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Create the test environment's settings
+        # Throwaway passwords: this environment only lives for the length of the job
+        run: cp .env.example .env
+
+      - name: Deploy the platform
+        # --wait: return only when every service is running and its health check passes
+        run: |
+          docker compose pull
+          docker compose up -d --no-build --wait --wait-timeout 600
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Set up Metabase
+        run: python scripts/setup_metabase.py
+
+      - name: Check the data flow (MinIO -> Airflow -> PostgreSQL -> Metabase)
+        run: pytest -m integration -v
+
+      - name: Show the service logs
+        if: failure()          # only when a step above failed, to help find out why
+        run: docker compose logs --tail 200
+
+      - name: Remove the test environment
+        if: always()           # even if the tests failed
+        run: docker compose down -v
