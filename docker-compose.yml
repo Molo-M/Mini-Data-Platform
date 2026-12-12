@@ -6,6 +6,10 @@
 #
 # Settings such as passwords come from the .env file (copy .env.example).
 # ${NAME:?message} makes Compose stop with that message if NAME is not set.
+#
+# Image names: locally the images are built and called mini-data-platform-<service>:latest.
+# The CI/CD workflow sets IMAGE_PREFIX and IMAGE_TAG to use the images it published
+# to GitHub's container registry instead (ghcr.io/<owner>/mini-data-platform-<service>:<commit>).
 
 services:
 
@@ -13,7 +17,7 @@ services:
   # cleaned sales data, each in its own database (see config/postgres/init.sql).
   postgres:
     build: ./config/postgres
-    image: mini-data-platform/postgres
+    image: ${IMAGE_PREFIX:-mini-data-platform}-postgres:${IMAGE_TAG:-latest}
     container_name: postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
@@ -34,7 +38,7 @@ services:
   # S3-compatible object storage: the inbox for raw CSV files.
   minio:
     build: ./config/minio
-    image: mini-data-platform/minio
+    image: ${IMAGE_PREFIX:-mini-data-platform}-minio:${IMAGE_TAG:-latest}
     container_name: minio
     command: server /data --console-address ":9001"
     environment:
@@ -53,7 +57,7 @@ services:
   # DAG processor and triggerer in one container, with Postgres as its database.
   airflow:
     build: ./config/airflow
-    image: mini-data-platform/airflow
+    image: ${IMAGE_PREFIX:-mini-data-platform}-airflow:${IMAGE_TAG:-latest}
     container_name: airflow
     command: standalone
     environment:
@@ -93,7 +97,7 @@ services:
   # in the "metabase" database, so they survive a container restart.
   metabase:
     build: ./config/metabase
-    image: mini-data-platform/metabase
+    image: ${IMAGE_PREFIX:-mini-data-platform}-metabase:${IMAGE_TAG:-latest}
     container_name: metabase
     environment:
       MB_DB_TYPE: postgres

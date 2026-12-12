@@ -9,3 +9,7 @@ python-dotenv>=1.0
 pandas>=2.2
 pytest>=8.0
 ipykernel
+
+# Metabase setup script and integration tests
+requests>=2.32
+psycopg[binary]>=3.2
