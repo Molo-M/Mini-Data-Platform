@@ -79,7 +79,7 @@ def sales_pipeline():
         aws_conn_id=MINIO_CONN_ID,
         mode="reschedule",
         poke_interval=30,           # check every 30 seconds
-        timeout=1 * 60,             # give up after 9 minutes, before the next run starts
+        timeout=60,                 # give up after 1 minute; the next run checks again
         soft_fail=True,
     )
 
