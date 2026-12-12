@@ -84,6 +84,7 @@ jobs:
       contents: read
       packages: write          # needed to publish images to ghcr.io
     strategy:
+      fail-fast: false         # one failed build doesn't cancel the others
       matrix:                  # one build job per service, running side by side
         service: [postgres, minio, airflow, metabase]
     steps:
@@ -95,11 +96,14 @@ jobs:
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mini-data-platform-${{ matrix.service }}" >> "$GITHUB_ENV"
 
       - name: Build the image
-        # Tagged with the commit id (exactly this version) and "latest"
+        # Tagged with the commit id (exactly this version) and "latest".
+        # The source label links the image to this repository. GitHub needs that
+        # link before it lets the workflow's token create the package on ghcr.io.
         run: |
           docker build \
             --tag "$IMAGE:${{ github.sha }}" \
             --tag "$IMAGE:latest" \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             "config/${{ matrix.service }}"
 
       - name: Log in to GitHub's container registry
